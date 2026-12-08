@@ -15,13 +15,19 @@ module core_top import rv32i_pkg::*; (
   logic        stall_if, stall_id, bubble_ex;
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
+    logic        pred_taken_if, redirect_ex;
+  logic [31:0] pred_target_if, redirect_pc_ex;
+  logic        ifid_pred_taken_q, idex_pred_taken_q;
+  logic [31:0] ifid_pred_target_q, idex_pred_target_q;
 
-  if_stage if_stage_inst (
+    if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
-      .pc_sel_jump   (jump_taken_ex),
-      .pc_jump_target(jump_target_ex),
+      .pc_sel_jump   (redirect_ex),
+      .pc_jump_target(redirect_pc_ex),
+      .pred_taken    (pred_taken_if),
+      .pred_target   (pred_target_if),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
@@ -35,7 +41,7 @@ module core_top import rv32i_pkg::*; (
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
-    end else if (jump_taken_ex) begin
+    end else if (redirect_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
@@ -87,7 +93,7 @@ module core_top import rv32i_pkg::*; (
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
-    end else if (jump_taken_ex || bubble_ex) begin
+    end else if (redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
@@ -134,7 +140,43 @@ module core_top import rv32i_pkg::*; (
       .jump_target   (jump_target_ex),
       .jump_taken    (jump_taken_ex)
   );
+  // ============== Branch prediction ==============
+  logic [31:0] actual_next_pc, predicted_next_pc;
+  logic        branch_in_ex;
+  assign branch_in_ex      = idex_valid_q && idex_ctrl_q.is_branch;
+  assign actual_next_pc    = jump_taken_ex ? jump_target_ex : idex_pc_q + 32'd4;
+  assign predicted_next_pc = idex_pred_taken_q ? idex_pred_target_q : idex_pc_q + 32'd4;
+  assign redirect_ex       = idex_valid_q && (actual_next_pc != predicted_next_pc);
+  assign redirect_pc_ex    = actual_next_pc;
 
+  branch_predictor branch_predictor_inst (
+      .clk          (clk),
+      .rst_n        (rst_n),
+      .fetch_pc     (if_pc),
+      .pred_taken   (pred_taken_if),
+      .pred_target  (pred_target_if),
+      .update_en    (branch_in_ex),
+      .update_pc    (idex_pc_q),
+      .update_taken (jump_taken_ex),
+      .update_target(jump_target_ex)
+  );
+
+  // The guess travels with its instruction
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
+    end else begin
+      if (!stall_id) begin
+        ifid_pred_taken_q  <= pred_taken_if;
+        ifid_pred_target_q <= pred_target_if;
+      end
+      idex_pred_taken_q  <= ifid_pred_taken_q;
+      idex_pred_target_q <= ifid_pred_target_q;
+    end
+  end
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -230,5 +272,23 @@ module core_top import rv32i_pkg::*; (
       .stall_id       (stall_id),
       .bubble_ex      (bubble_ex)
   );
+    // ============ Counters for the report ============
+  int cycles, retired, branches, mispredicts;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      cycles <= 0; retired <= 0; branches <= 0; mispredicts <= 0;
+    end else begin
+      cycles <= cycles + 1;
+      if (memwb_valid_q)               retired     <= retired + 1;
+      if (branch_in_ex)                branches    <= branches + 1;
+      if (branch_in_ex && redirect_ex) mispredicts <= mispredicts + 1;
+    end
+  end
+
+  final begin
+    $display("STATS: cycles=%0d instructions=%0d CPI=%.3f branches=%0d mispredicts=%0d",
+             cycles, retired, real'(cycles) / real'(retired), branches, mispredicts);
+  end
 
 endmodule : core_top
