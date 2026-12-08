@@ -42,11 +42,50 @@ module hazard_unit import rv32i_pkg::*; (
   /* verilator lint_off UNUSEDSIGNAL */
   // ---------------- STUB: replace below in Phase 1 ----------------
   always_comb begin
+    // Default values
     fwd_a_sel = 2'b00;
     fwd_b_sel = 2'b00;
     stall_if  = 1'b0;
     stall_id  = 1'b0;
     bubble_ex = 1'b0;
+
+    // Forwarding for rs1
+    if (idex_rs1_addr != 5'd0) begin
+      if (exmem_reg_write &&
+          (exmem_rd_addr != 5'd0) &&
+          (exmem_rd_addr == idex_rs1_addr)) begin
+        fwd_a_sel = 2'b01;
+      end
+      else if (memwb_reg_write &&
+               (memwb_rd_addr != 5'd0) &&
+               (memwb_rd_addr == idex_rs1_addr)) begin
+        fwd_a_sel = 2'b10;
+      end
+    end
+
+    // Forwarding for rs2
+    if (idex_rs2_addr != 5'd0) begin
+      if (exmem_reg_write &&
+          (exmem_rd_addr != 5'd0) &&
+          (exmem_rd_addr == idex_rs2_addr)) begin
+        fwd_b_sel = 2'b01;
+      end
+      else if (memwb_reg_write &&
+               (memwb_rd_addr != 5'd0) &&
+               (memwb_rd_addr == idex_rs2_addr)) begin
+        fwd_b_sel = 2'b10;
+      end
+    end
+
+    // Load-use hazard detection
+    if (idex_mem_read &&
+        (idex_rd_addr != 5'd0) &&
+        ((idex_rd_addr == id_rs1_addr) ||
+         (idex_rd_addr == id_rs2_addr))) begin
+      stall_if  = 1'b1;
+      stall_id  = 1'b1;
+      bubble_ex = 1'b1;
+    end
   end
   // ---------------- end stub ----------------
   /* verilator lint_on UNUSEDSIGNAL */

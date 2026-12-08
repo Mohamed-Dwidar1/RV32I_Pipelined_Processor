@@ -20,4 +20,33 @@
 
     # TODO: Write your hazard-free test program here
 
-    ebreak
+     addi x1, x0, 5
+addi x2, x0, 10
+nop
+nop
+nop
+add x3, x1, x2
+nop
+nop
+nop
+sub x4, x3, x1
+nop
+nop
+nop
+xor x5, x4, x2
+nop
+nop
+nop
+lui x6, 1
+nop
+nop
+nop
+sw x5, 0(x0)
+nop
+nop
+nop
+lw x7, 0(x0)
+nop
+nop
+nop
+ebreak
