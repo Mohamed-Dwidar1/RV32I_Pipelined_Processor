@@ -5,7 +5,9 @@
 // references into the MEM/WB registers (memwb_*_q). Do not
 // rename those signals without updating tb/tb_core.sv.
 // ============================================================
-module core_top import rv32i_pkg::*; (
+module core_top import rv32i_pkg::*; #(
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100
+) (
     input logic clk,
     input logic rst_n
 );
@@ -15,18 +17,26 @@ module core_top import rv32i_pkg::*; (
   logic        stall_if, stall_id, bubble_ex;
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
-    logic        pred_taken_if, redirect_ex;
+  logic        pred_taken_if, redirect_ex;
   logic [31:0] pred_target_if, redirect_pc_ex;
+  logic        trap_mem;
+  logic        pc_redirect;
+  logic [31:0] pc_redirect_target;
+  logic        if_pc_misaligned;
   logic        ifid_pred_taken_q, idex_pred_taken_q;
   logic [31:0] ifid_pred_target_q, idex_pred_target_q;
 
-    if_stage if_stage_inst (
+  assign if_pc_misaligned   = (if_pc[1:0] != 2'b00);
+  assign pc_redirect        = trap_mem || redirect_ex;
+  assign pc_redirect_target = trap_mem ? TRAP_VECTOR : redirect_pc_ex;
+
+  if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
-      .pc_sel_jump   (redirect_ex),
-      .pc_jump_target(redirect_pc_ex),
-      .pred_taken    (pred_taken_if),
+      .pc_sel_jump   (pc_redirect),
+      .pc_jump_target(pc_redirect_target),
+      .pred_taken    (pred_taken_if && !if_pc_misaligned),
       .pred_target   (pred_target_if),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
@@ -41,14 +51,14 @@ module core_top import rv32i_pkg::*; (
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
-    end else if (redirect_ex) begin
+    end else if (trap_mem || redirect_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
     end else if (!stall_id) begin
       ifid_valid_q <= 1'b1;
       ifid_pc_q    <= if_pc;
-      ifid_instr_q <= if_instr;
+      ifid_instr_q <= if_pc_misaligned ? 32'h0000_0013 : if_instr;
     end
   end
 
@@ -93,7 +103,7 @@ module core_top import rv32i_pkg::*; (
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
-    end else if (redirect_ex || bubble_ex) begin
+    end else if (trap_mem || redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
@@ -146,7 +156,7 @@ module core_top import rv32i_pkg::*; (
   assign branch_in_ex      = idex_valid_q && idex_ctrl_q.is_branch;
   assign actual_next_pc    = jump_taken_ex ? jump_target_ex : idex_pc_q + 32'd4;
   assign predicted_next_pc = idex_pred_taken_q ? idex_pred_target_q : idex_pc_q + 32'd4;
-  assign redirect_ex       = idex_valid_q && (actual_next_pc != predicted_next_pc);
+  assign redirect_ex       = idex_valid_q && (idex_pc_q[1:0] == 2'b00) && (actual_next_pc != predicted_next_pc);
   assign redirect_pc_ex    = actual_next_pc;
 
   branch_predictor branch_predictor_inst (
@@ -155,7 +165,7 @@ module core_top import rv32i_pkg::*; (
       .fetch_pc     (if_pc),
       .pred_taken   (pred_taken_if),
       .pred_target  (pred_target_if),
-      .update_en    (branch_in_ex),
+      .update_en    (branch_in_ex && !trap_mem),
       .update_pc    (idex_pc_q),
       .update_taken (jump_taken_ex),
       .update_target(jump_target_ex)
@@ -169,12 +179,21 @@ module core_top import rv32i_pkg::*; (
       idex_pred_taken_q  <= 1'b0;
       idex_pred_target_q <= 32'd0;
     end else begin
-      if (!stall_id) begin
-        ifid_pred_taken_q  <= pred_taken_if;
+      if (trap_mem || redirect_ex) begin
+        ifid_pred_taken_q  <= 1'b0;
+        ifid_pred_target_q <= 32'd0;
+      end else if (!stall_id) begin
+        ifid_pred_taken_q  <= pred_taken_if && !if_pc_misaligned;
         ifid_pred_target_q <= pred_target_if;
       end
-      idex_pred_taken_q  <= ifid_pred_taken_q;
-      idex_pred_target_q <= ifid_pred_target_q;
+
+      if (trap_mem || redirect_ex || bubble_ex) begin
+        idex_pred_taken_q  <= 1'b0;
+        idex_pred_target_q <= 32'd0;
+      end else begin
+        idex_pred_taken_q  <= ifid_pred_taken_q;
+        idex_pred_target_q <= ifid_pred_target_q;
+      end
     end
   end
   // ============== EX/MEM register ==============
@@ -184,6 +203,13 @@ module core_top import rv32i_pkg::*; (
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      exmem_valid_q      <= 1'b0;
+      exmem_ctrl_q       <= '0;
+      exmem_alu_result_q <= 32'd0;
+      exmem_store_data_q <= 32'd0;
+      exmem_pc4_q        <= 32'd0;
+      exmem_rd_addr_q    <= 5'd0;
+    end else if (trap_mem) begin
       exmem_valid_q      <= 1'b0;
       exmem_ctrl_q       <= '0;
       exmem_alu_result_q <= 32'd0;
@@ -200,12 +226,44 @@ module core_top import rv32i_pkg::*; (
     end
   end
 
+  // ================= Exceptions (MEM stage) =================
+  logic [31:0] exmem_pc;
+  logic        instr_misaligned_mem, illegal_mem, ecall_mem;
+  logic        addr_misaligned_mem, load_misaligned_mem, store_misaligned_mem;
+  logic [31:0] mepc_q, mcause_q;
+
+  assign exmem_pc = exmem_pc4_q - 32'd4;
+  assign addr_misaligned_mem =
+      ((exmem_ctrl_q.mem_size == 2'b01) && (exmem_alu_result_q[0] != 1'b0)) ||
+      ((exmem_ctrl_q.mem_size == 2'b10) && (exmem_alu_result_q[1:0] != 2'b00));
+
+  assign instr_misaligned_mem = exmem_valid_q && (exmem_pc[1:0] != 2'b00);
+  assign illegal_mem          = exmem_valid_q && exmem_ctrl_q.illegal;
+  assign load_misaligned_mem  = exmem_valid_q && exmem_ctrl_q.mem_read  && addr_misaligned_mem;
+  assign store_misaligned_mem = exmem_valid_q && exmem_ctrl_q.mem_write && addr_misaligned_mem;
+  assign ecall_mem            = exmem_valid_q && exmem_ctrl_q.is_ecall;
+  assign trap_mem             = instr_misaligned_mem || illegal_mem || load_misaligned_mem || store_misaligned_mem || ecall_mem;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      mepc_q   <= 32'd0;
+      mcause_q <= 32'd0;
+    end else if (trap_mem) begin
+      mepc_q <= exmem_pc;
+      if      (instr_misaligned_mem) mcause_q <= 32'd0;  // Instruction address misaligned
+      else if (illegal_mem)          mcause_q <= 32'd2;  // Illegal instruction
+      else if (load_misaligned_mem)  mcause_q <= 32'd4;  // Load address misaligned
+      else if (store_misaligned_mem) mcause_q <= 32'd6;  // Store address misaligned
+      else                           mcause_q <= 32'd11; // Environment call from M-mode
+    end
+  end
+
   // ================= MEM =================
   logic [31:0] mem_rdata;
 
   mem_stage mem_stage_inst (
       .clk       (clk),
-      .valid     (exmem_valid_q),
+      .valid     (exmem_valid_q && !trap_mem),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
       .store_data(exmem_store_data_q),
@@ -221,6 +279,15 @@ module core_top import rv32i_pkg::*; (
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      memwb_valid_q       <= 1'b0;
+      memwb_ctrl_q        <= '0;
+      memwb_alu_result_q  <= 32'd0;
+      memwb_mem_rdata_q   <= 32'd0;
+      memwb_pc4_q         <= 32'd0;
+      memwb_rd_addr_q     <= 5'd0;
+      memwb_store_addr_q  <= 32'd0;
+      memwb_store_data_q  <= 32'd0;
+    end else if (trap_mem) begin
       memwb_valid_q       <= 1'b0;
       memwb_ctrl_q        <= '0;
       memwb_alu_result_q  <= 32'd0;
@@ -263,7 +330,7 @@ module core_top import rv32i_pkg::*; (
       .idex_rd_addr   (idex_rd_addr_q),
       .idex_mem_read  (idex_valid_q && idex_ctrl_q.mem_read),
       .exmem_rd_addr  (exmem_rd_addr_q),
-      .exmem_reg_write(exmem_valid_q && exmem_ctrl_q.reg_write),
+      .exmem_reg_write(exmem_valid_q && exmem_ctrl_q.reg_write && !trap_mem),
       .memwb_rd_addr  (memwb_rd_addr_q),
       .memwb_reg_write(memwb_valid_q && memwb_ctrl_q.reg_write),
       .fwd_a_sel      (fwd_a_sel),
@@ -272,23 +339,25 @@ module core_top import rv32i_pkg::*; (
       .stall_id       (stall_id),
       .bubble_ex      (bubble_ex)
   );
-    // ============ Counters for the report ============
-  int cycles, retired, branches, mispredicts;
+  // ============ Counters for the report ============
+  int cycles, retired, branches, mispredicts, traps;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      cycles <= 0; retired <= 0; branches <= 0; mispredicts <= 0;
+      cycles <= 0; retired <= 0; branches <= 0; mispredicts <= 0; traps <= 0;
     end else begin
       cycles <= cycles + 1;
-      if (memwb_valid_q)               retired     <= retired + 1;
-      if (branch_in_ex)                branches    <= branches + 1;
-      if (branch_in_ex && redirect_ex) mispredicts <= mispredicts + 1;
+      if (memwb_valid_q)                            retired     <= retired + 1;
+      if (branch_in_ex && !trap_mem)                branches    <= branches + 1;
+      if (branch_in_ex && redirect_ex && !trap_mem) mispredicts <= mispredicts + 1;
+      if (trap_mem)                                 traps       <= traps + 1;
     end
   end
 
   final begin
-    $display("STATS: cycles=%0d instructions=%0d CPI=%.3f branches=%0d mispredicts=%0d",
-             cycles, retired, real'(cycles) / real'(retired), branches, mispredicts);
+    $display("STATS: cycles=%0d instructions=%0d CPI=%.3f branches=%0d mispredicts=%0d traps=%0d",
+             cycles, retired, (retired > 0) ? (real'(cycles) / real'(retired)) : 0.0,
+             branches, mispredicts, traps);
   end
 
 endmodule : core_top
