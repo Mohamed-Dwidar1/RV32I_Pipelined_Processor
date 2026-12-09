@@ -36,6 +36,9 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          --top-module $(TOP_MODULE) \
          --Mdir $(BUILD_DIR)
 
+ifeq ($(STATIC),1)
+VFLAGS += +define+STATIC_PRED
+endif
 .PHONY: all build test assemble clean
 
 all: test

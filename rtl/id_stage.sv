@@ -230,6 +230,7 @@ module id_stage import rv32i_pkg::*; (
         end
       end
 
+     
       default: begin
         ctrl.illegal = 1'b1;
       end
