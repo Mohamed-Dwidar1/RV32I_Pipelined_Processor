@@ -19,6 +19,8 @@ module ex_stage import rv32i_pkg::*; (
     input  logic [31:0] fwd_memwb_data,
     output logic [31:0] alu_result,
     output logic [31:0] store_data,
+    output logic [31:0] rs1_fwd_out,
+    output logic [31:0] rs2_fwd_out,
     output logic [31:0] jump_target,
     output logic        jump_taken
 );
@@ -40,6 +42,8 @@ module ex_stage import rv32i_pkg::*; (
   end
 
   assign store_data = rs2_fwd;
+  assign rs1_fwd_out = rs1_fwd;
+  assign rs2_fwd_out = rs2_fwd;
 
   always_comb begin
     op_a = (ctrl.opa_sel == OP_A_PC)  ? pc  : rs1_fwd;

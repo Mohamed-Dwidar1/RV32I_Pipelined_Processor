@@ -4,6 +4,9 @@
 // Retirement is observed by tb/tb_core.sv via hierarchical
 // references into the MEM/WB registers (memwb_*_q). Do not
 // rename those signals without updating tb/tb_core.sv.
+//
+// Phase 3: mem_stall (from cache/TLB) freezes EX/MEM and
+// bubbles MEM/WB in addition to the existing Phase 1 stalls.
 // ============================================================
 module core_top import rv32i_pkg::*; #(
     parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100
@@ -17,6 +20,7 @@ module core_top import rv32i_pkg::*; #(
   logic        stall_if, stall_id, bubble_ex;
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
+
   logic        pred_taken_if, redirect_ex;
   logic [31:0] pred_target_if, redirect_pc_ex;
   logic        trap_mem;
@@ -29,18 +33,25 @@ module core_top import rv32i_pkg::*; #(
   assign if_pc_misaligned   = (if_pc[1:0] != 2'b00);
   assign pc_redirect        = trap_mem || redirect_ex;
   assign pc_redirect_target = trap_mem ? TRAP_VECTOR : redirect_pc_ex;
+  logic        mem_stall;
+
+  // Combined stall: Phase 1 hazards OR Phase 3 memory stall
+  logic stall_if_all, stall_id_all;
+  assign stall_if_all = stall_if | mem_stall;
+  assign stall_id_all = stall_id | mem_stall;
 
   if_stage if_stage_inst (
+
       .clk           (clk),
       .rst_n         (rst_n),
-      .stall         (stall_if),
+      .stall         (stall_if_all),
       .pc_sel_jump   (pc_redirect),
       .pc_jump_target(pc_redirect_target),
       .pred_taken    (pred_taken_if && !if_pc_misaligned),
       .pred_target   (pred_target_if),
       .pc_out        (if_pc),
-      .instr_out     (if_instr)
-  );
+      .instr_out     (if_instr) 
+ );
 
   // ============== IF/ID register ==============
   logic        ifid_valid_q;
@@ -55,7 +66,7 @@ module core_top import rv32i_pkg::*; #(
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
-    end else if (!stall_id) begin
+    end else if (!stall_id_all) begin
       ifid_valid_q <= 1'b1;
       ifid_pc_q    <= if_pc;
       ifid_instr_q <= if_pc_misaligned ? 32'h0000_0013 : if_instr;
@@ -103,7 +114,22 @@ module core_top import rv32i_pkg::*; #(
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
-    end else if (trap_mem || redirect_ex || bubble_ex) begin
+    end else if (trap_mem) begin
+      idex_valid_q    <= 1'b0;
+      idex_ctrl_q     <= '0;
+      idex_pc_q       <= 32'd0;
+      idex_rs1_q      <= 32'd0;
+      idex_rs2_q      <= 32'd0;
+      idex_imm_q      <= 32'd0;
+      idex_rs1_addr_q <= 5'd0;
+      idex_rs2_addr_q <= 5'd0;
+      idex_rd_addr_q  <= 5'd0;
+      end else if (mem_stall) begin
+      // freeze, but latch the forwarded operands so a producer that
+      // leaves WB during the stall is not lost
+      idex_rs1_q <= ex_rs1_fwd;
+      idex_rs2_q <= ex_rs2_fwd;
+      end else if (redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
@@ -134,7 +160,7 @@ module core_top import rv32i_pkg::*; #(
 
   // Forward PC+4 for JAL/JALR, otherwise ALU result
   assign exmem_fwd_data = (exmem_ctrl_q.wb_sel == WB_PC4) ? exmem_pc4_q : exmem_alu_result_q;
-
+  logic [31:0] ex_rs1_fwd, ex_rs2_fwd;
   ex_stage ex_stage_inst (
       .ctrl          (idex_ctrl_q),
       .pc            (idex_pc_q),
@@ -147,6 +173,8 @@ module core_top import rv32i_pkg::*; #(
       .fwd_memwb_data(memwb_wb_data_q),
       .alu_result    (ex_alu_result),
       .store_data    (ex_store_data),
+      .rs1_fwd_out   (ex_rs1_fwd),
+      .rs2_fwd_out   (ex_rs2_fwd),
       .jump_target   (jump_target_ex),
       .jump_taken    (jump_taken_ex)
   );
@@ -165,14 +193,14 @@ module core_top import rv32i_pkg::*; #(
       .fetch_pc     (if_pc),
       .pred_taken   (pred_taken_if),
       .pred_target  (pred_target_if),
-      .update_en    (branch_in_ex && !trap_mem),
+      .update_en    (branch_in_ex && !trap_mem && !mem_stall),
       .update_pc    (idex_pc_q),
       .update_taken (jump_taken_ex),
       .update_target(jump_target_ex)
   );
 
   // The guess travels with its instruction
-  always_ff @(posedge clk or negedge rst_n) begin
+always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ifid_pred_taken_q  <= 1'b0;
       ifid_pred_target_q <= 32'd0;
@@ -182,12 +210,17 @@ module core_top import rv32i_pkg::*; #(
       if (trap_mem || redirect_ex) begin
         ifid_pred_taken_q  <= 1'b0;
         ifid_pred_target_q <= 32'd0;
-      end else if (!stall_id) begin
+      end else if (!stall_id_all) begin
         ifid_pred_taken_q  <= pred_taken_if && !if_pc_misaligned;
         ifid_pred_target_q <= pred_target_if;
       end
 
-      if (trap_mem || redirect_ex || bubble_ex) begin
+      if (trap_mem) begin
+        idex_pred_taken_q  <= 1'b0;
+        idex_pred_target_q <= 32'd0;
+      end else if (mem_stall) begin
+        // hold
+      end else if (redirect_ex || bubble_ex) begin
         idex_pred_taken_q  <= 1'b0;
         idex_pred_target_q <= 32'd0;
       end else begin
@@ -209,6 +242,7 @@ module core_top import rv32i_pkg::*; #(
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
+
     end else if (trap_mem) begin
       exmem_valid_q      <= 1'b0;
       exmem_ctrl_q       <= '0;
@@ -216,7 +250,11 @@ module core_top import rv32i_pkg::*; #(
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
+    end else if (mem_stall) begin
+      // freeze: the instruction stuck in MEM keeps its address/data stable
+      // for the cache/TLB until the access finally completes
     end else begin
+
       exmem_valid_q      <= idex_valid_q;
       exmem_ctrl_q       <= idex_ctrl_q;
       exmem_alu_result_q <= ex_alu_result;
@@ -255,8 +293,15 @@ module core_top import rv32i_pkg::*; #(
       else if (load_misaligned_mem)  mcause_q <= 32'd4;  // Load address misaligned
       else if (store_misaligned_mem) mcause_q <= 32'd6;  // Store address misaligned
       else                           mcause_q <= 32'd11; // Environment call from M-mode
-    end
-  end
+      $display("TRAP: pc=0x%08h cause=%0d next_pc=0x%08h",
+               exmem_pc,
+               instr_misaligned_mem ? 0 :
+               illegal_mem          ? 2 :
+               load_misaligned_mem  ? 4 :
+               store_misaligned_mem ? 6 : 11,
+               TRAP_VECTOR);
+     end
+      end
 
   // ================= MEM =================
   logic [31:0] mem_rdata;
@@ -264,10 +309,12 @@ module core_top import rv32i_pkg::*; #(
   mem_stage mem_stage_inst (
       .clk       (clk),
       .valid     (exmem_valid_q && !trap_mem),
+      .rst_n     (rst_n),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
       .store_data(exmem_store_data_q),
-      .mem_rdata (mem_rdata)
+      .mem_rdata (mem_rdata),
+      .mem_stall (mem_stall)
   );
 
   // ============== MEM/WB register ==============
@@ -296,7 +343,11 @@ module core_top import rv32i_pkg::*; #(
       memwb_rd_addr_q     <= 5'd0;
       memwb_store_addr_q  <= 32'd0;
       memwb_store_data_q  <= 32'd0;
+    end else if (mem_stall) begin
+      memwb_valid_q <= 1'b0;   // bubble: don't let WB write stale/garbage data
+      memwb_ctrl_q  <= '0;
     end else begin
+
       memwb_valid_q       <= exmem_valid_q;
       memwb_ctrl_q        <= exmem_ctrl_q;
       memwb_alu_result_q  <= exmem_alu_result_q;
@@ -348,8 +399,8 @@ module core_top import rv32i_pkg::*; #(
     end else begin
       cycles <= cycles + 1;
       if (memwb_valid_q)                            retired     <= retired + 1;
-      if (branch_in_ex && !trap_mem)                branches    <= branches + 1;
-      if (branch_in_ex && redirect_ex && !trap_mem) mispredicts <= mispredicts + 1;
+      if (branch_in_ex && !trap_mem && !mem_stall)                branches    <= branches + 1;
+      if (branch_in_ex && redirect_ex && !trap_mem && !mem_stall) mispredicts <= mispredicts + 1;
       if (trap_mem)                                 traps       <= traps + 1;
     end
   end
@@ -361,3 +412,4 @@ module core_top import rv32i_pkg::*; #(
   end
 
 endmodule : core_top
+
