@@ -154,16 +154,14 @@ module mem_stage import rv32i_pkg::*; #(
     // ---------------- stall ----------------
     assign mem_stall = req_active && !(tlb_hit && c_ready);
 
-    // ---------------- load data select + extension ----------------
-    logic [31:0] shifted;
-    assign shifted = c_rdata >> (8 * alu_result[1:0]);
-
+    // ---------------- load data extension ----------------
+    // cache.sv already shifts the requested byte/halfword into the LSBs of c_rdata.
     always_comb begin
         unique case (ctrl.mem_size)
-            2'b00:   mem_rdata = ctrl.mem_unsigned ? {24'd0, shifted[7:0]}
-                                                   : {{24{shifted[7]}},  shifted[7:0]};
-            2'b01:   mem_rdata = ctrl.mem_unsigned ? {16'd0, shifted[15:0]}
-                                                   : {{16{shifted[15]}}, shifted[15:0]};
+            2'b00:   mem_rdata = ctrl.mem_unsigned ? {24'd0, c_rdata[7:0]}
+                                                   : {{24{c_rdata[7]}},  c_rdata[7:0]};
+            2'b01:   mem_rdata = ctrl.mem_unsigned ? {16'd0, c_rdata[15:0]}
+                                                   : {{16{c_rdata[15]}}, c_rdata[15:0]};
             default: mem_rdata = c_rdata;
         endcase
     end
