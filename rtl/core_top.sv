@@ -411,5 +411,136 @@ always_ff @(posedge clk or negedge rst_n) begin
              branches, mispredicts, traps);
   end
 
+`ifndef SYNTHESIS
+  // ============ Bonus: Pipeline Invariant Assertions ============
+  // Monotonic sequence ID assigned per fetched instruction to prove
+  // strict in-order retirement with zero double-retirements.
+  longint unsigned next_seq_q, ifid_seq_q, idex_seq_q, exmem_seq_q, memwb_seq_q;
+  longint unsigned last_retire_seq_q;
+  logic            prev_trap_mem_q, prev_mem_stall_q, prev_redirect_ex_q;
+  logic [31:0]     prev_redirect_pc_q;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      next_seq_q         <= 64'd1;
+      ifid_seq_q         <= 64'd0;
+      idex_seq_q         <= 64'd0;
+      exmem_seq_q        <= 64'd0;
+      memwb_seq_q        <= 64'd0;
+      last_retire_seq_q  <= 64'd0;
+      prev_trap_mem_q    <= 1'b0;
+      prev_mem_stall_q   <= 1'b0;
+      prev_redirect_ex_q <= 1'b0;
+      prev_redirect_pc_q <= 32'd0;
+    end else begin
+      prev_trap_mem_q    <= trap_mem;
+      prev_mem_stall_q   <= mem_stall;
+      prev_redirect_ex_q <= redirect_ex;
+      prev_redirect_pc_q <= redirect_pc_ex;
+
+      if (trap_mem || redirect_ex) begin
+        ifid_seq_q <= 64'd0;
+      end else if (!stall_id_all) begin
+        ifid_seq_q <= next_seq_q;
+        next_seq_q <= next_seq_q + 64'd1;
+      end
+
+      if (trap_mem)                         idex_seq_q <= 64'd0;
+      else if (mem_stall)                   idex_seq_q <= idex_seq_q;
+      else if (redirect_ex || bubble_ex)    idex_seq_q <= 64'd0;
+      else                                  idex_seq_q <= ifid_valid_q ? ifid_seq_q : 64'd0;
+
+      if (trap_mem)                         exmem_seq_q <= 64'd0;
+      else if (mem_stall)                   exmem_seq_q <= exmem_seq_q;
+      else                                  exmem_seq_q <= idex_valid_q ? idex_seq_q : 64'd0;
+
+      if (trap_mem || mem_stall)            memwb_seq_q <= 64'd0;
+      else                                  memwb_seq_q <= exmem_valid_q ? exmem_seq_q : 64'd0;
+
+      if (memwb_valid_q)                    last_retire_seq_q <= memwb_seq_q;
+
+      // A1: Strictly in-order retirement & no double-retirement of any instruction
+      if (memwb_valid_q) begin
+        assert (memwb_seq_q > last_retire_seq_q)
+          else $error("ASSERT A1 FAIL: duplicate/out-of-order retire seq=%0d prev=%0d",
+                      memwb_seq_q, last_retire_seq_q);
+      end
+
+      // A2: Memory stall always inserts a bubble into MEM/WB (no duplicate commit)
+      if (prev_mem_stall_q) begin
+        assert (!memwb_valid_q)
+          else $error("ASSERT A2 FAIL: memwb_valid_q asserted immediately after mem_stall");
+      end
+
+      // A3: No forwarding from squashed, non-writing, trapping, or x0 EX/MEM slots
+      if (fwd_a_sel == 2'b01) begin
+        assert (exmem_valid_q && exmem_ctrl_q.reg_write && !trap_mem && (exmem_rd_addr_q != 5'd0))
+          else $error("ASSERT A3a FAIL: invalid EX/MEM forwarding on rs1");
+      end
+      if (fwd_b_sel == 2'b01) begin
+        assert (exmem_valid_q && exmem_ctrl_q.reg_write && !trap_mem && (exmem_rd_addr_q != 5'd0))
+          else $error("ASSERT A3b FAIL: invalid EX/MEM forwarding on rs2");
+      end
+
+      // A4: No forwarding from squashed, non-writing, or x0 MEM/WB slots, and never into x0
+      if (fwd_a_sel == 2'b10) begin
+        assert (memwb_valid_q && memwb_ctrl_q.reg_write && (memwb_rd_addr_q != 5'd0))
+          else $error("ASSERT A4a FAIL: invalid MEM/WB forwarding on rs1");
+      end
+      if (fwd_b_sel == 2'b10) begin
+        assert (memwb_valid_q && memwb_ctrl_q.reg_write && (memwb_rd_addr_q != 5'd0))
+          else $error("ASSERT A4b FAIL: invalid MEM/WB forwarding on rs2");
+      end
+      assert (!((fwd_a_sel != 2'b00) && (idex_rs1_addr_q == 5'd0)))
+        else $error("ASSERT A4c FAIL: forwarded into x0 (rs1)");
+      assert (!((fwd_b_sel != 2'b00) && (idex_rs2_addr_q == 5'd0)))
+        else $error("ASSERT A4d FAIL: forwarded into x0 (rs2)");
+
+      // A5: Register x0 always reads as zero
+      if (id_rs1_addr == 5'd0) begin
+        assert (id_rs1_data == 32'd0)
+          else $error("ASSERT A5a FAIL: x0 read non-zero on rs1 (0x%08h)", id_rs1_data);
+      end
+      if (id_rs2_addr == 5'd0) begin
+        assert (id_rs2_data == 32'd0)
+          else $error("ASSERT A5b FAIL: x0 read non-zero on rs2 (0x%08h)", id_rs2_data);
+      end
+
+      // A6: Bounded 1-cycle trap redirect to TRAP_VECTOR with full pipeline flush
+      if (prev_trap_mem_q) begin
+        assert (if_pc == TRAP_VECTOR)
+          else $error("ASSERT A6a FAIL: PC=0x%08h != TRAP_VECTOR after trap", if_pc);
+        assert (!ifid_valid_q && !idex_valid_q && !exmem_valid_q && !memwb_valid_q)
+          else $error("ASSERT A6b FAIL: pipeline not fully flushed after trap");
+      end
+
+      // A7: Trapping instruction never writes dmem and never asserts mem_stall
+      if (trap_mem) begin
+        assert (!mem_stage_inst.dmem_inst.we)
+          else $error("ASSERT A7a FAIL: dmem write asserted during trap");
+        assert (!mem_stall)
+          else $error("ASSERT A7b FAIL: mem_stall asserted during trap");
+      end
+
+      // A8: Branch predictor updates only on valid, un-trapped, un-stalled branches;
+      //     un-stalled EX redirect flushes IF/ID and ID/EX and lands on target next cycle
+      assert (!(branch_predictor_inst.update_en &&
+                (trap_mem || mem_stall || !idex_valid_q || !idex_ctrl_q.is_branch)))
+        else $error("ASSERT A8a FAIL: spurious branch_predictor update");
+      if (prev_redirect_ex_q && !prev_mem_stall_q && !prev_trap_mem_q) begin
+        assert (!ifid_valid_q && !idex_valid_q && (if_pc == prev_redirect_pc_q))
+          else $error("ASSERT A8b FAIL: bad redirect recovery PC=0x%08h exp=0x%08h",
+                      if_pc, prev_redirect_pc_q);
+      end
+
+      // A9: Load-use hazard never leaks un-bubbled into EX while load is in MEM
+      if (exmem_valid_q && exmem_ctrl_q.mem_read && (exmem_rd_addr_q != 5'd0) && idex_valid_q) begin
+        assert ((idex_rs1_addr_q != exmem_rd_addr_q) && (idex_rs2_addr_q != exmem_rd_addr_q))
+          else $error("ASSERT A9 FAIL: unresolved load-use hazard on x%0d", exmem_rd_addr_q);
+      end
+    end
+  end
+`endif
+
 endmodule : core_top
 

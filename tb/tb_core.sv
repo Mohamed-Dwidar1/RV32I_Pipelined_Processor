@@ -81,4 +81,109 @@ module tb_core;
     end
   end
 
+  // ============ Bonus: Functional Coverage (27 cover points) ============
+  int cov_fwd_exmem_a, cov_fwd_exmem_b, cov_fwd_memwb_a, cov_fwd_memwb_b;
+  int cov_fwd_priority, cov_load_use_stall, cov_wb_id_bypass;
+  int cov_br_taken, cov_br_not_taken, cov_br_pred_hit;
+  int cov_br_mispred_nt, cov_br_mispred_t, cov_jump_ex;
+  int cov_trap_instr_mis, cov_trap_illegal, cov_trap_load_mis;
+  int cov_trap_store_mis, cov_trap_ecall, cov_trap_beats_br, cov_shadow_squash;
+  int cov_cache_write, cov_mem_stall_cyc, cov_mem_stall_fwd_latch;
+
+  logic ex_br_commit;
+  assign ex_br_commit = dut.branch_in_ex && !dut.trap_mem && !dut.mem_stall;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      cov_fwd_exmem_a         <= 0; cov_fwd_exmem_b    <= 0;
+      cov_fwd_memwb_a         <= 0; cov_fwd_memwb_b    <= 0;
+      cov_fwd_priority        <= 0; cov_load_use_stall <= 0;
+      cov_wb_id_bypass        <= 0;
+      cov_br_taken            <= 0; cov_br_not_taken   <= 0;
+      cov_br_pred_hit         <= 0; cov_br_mispred_nt  <= 0;
+      cov_br_mispred_t        <= 0; cov_jump_ex        <= 0;
+      cov_trap_instr_mis      <= 0; cov_trap_illegal   <= 0;
+      cov_trap_load_mis       <= 0; cov_trap_store_mis <= 0;
+      cov_trap_ecall          <= 0; cov_trap_beats_br  <= 0;
+      cov_shadow_squash       <= 0;
+      cov_cache_write         <= 0; cov_mem_stall_cyc  <= 0;
+      cov_mem_stall_fwd_latch <= 0;
+    end else begin
+      // Hazards (Phase 1)
+      if (!dut.mem_stall && dut.fwd_a_sel == 2'b01) begin cov_fwd_exmem_a <= cov_fwd_exmem_a + 1; cover (1); end
+      if (!dut.mem_stall && dut.fwd_b_sel == 2'b01) begin cov_fwd_exmem_b <= cov_fwd_exmem_b + 1; cover (1); end
+      if (!dut.mem_stall && dut.fwd_a_sel == 2'b10) begin cov_fwd_memwb_a <= cov_fwd_memwb_a + 1; cover (1); end
+      if (!dut.mem_stall && dut.fwd_b_sel == 2'b10) begin cov_fwd_memwb_b <= cov_fwd_memwb_b + 1; cover (1); end
+      if (!dut.mem_stall &&
+          dut.exmem_valid_q && dut.exmem_ctrl_q.reg_write && !dut.trap_mem &&
+          dut.memwb_valid_q && dut.memwb_ctrl_q.reg_write &&
+          (dut.exmem_rd_addr_q != 5'd0) && (dut.exmem_rd_addr_q == dut.memwb_rd_addr_q) &&
+          ((dut.idex_rs1_addr_q == dut.exmem_rd_addr_q) ||
+           (dut.idex_rs2_addr_q == dut.exmem_rd_addr_q))) begin
+        cov_fwd_priority <= cov_fwd_priority + 1; cover (1);
+      end
+      if (dut.stall_if && dut.stall_id && dut.bubble_ex && !dut.mem_stall && !dut.trap_mem) begin
+        cov_load_use_stall <= cov_load_use_stall + 1; cover (1);
+      end
+      if (dut.ifid_valid_q && dut.wb_rd_we && (dut.wb_rd_addr != 5'd0) &&
+          ((dut.id_rs1_addr == dut.wb_rd_addr) || (dut.id_rs2_addr == dut.wb_rd_addr))) begin
+        cov_wb_id_bypass <= cov_wb_id_bypass + 1; cover (1);
+      end
+
+      // Branches & Jumps (Phase 2)
+      if (ex_br_commit &&  dut.jump_taken_ex) begin cov_br_taken     <= cov_br_taken + 1;     cover (1); end
+      if (ex_br_commit && !dut.jump_taken_ex) begin cov_br_not_taken <= cov_br_not_taken + 1; cover (1); end
+      if (ex_br_commit && !dut.redirect_ex)   begin cov_br_pred_hit  <= cov_br_pred_hit + 1;  cover (1); end
+      if (ex_br_commit &&  dut.redirect_ex && !dut.idex_pred_taken_q) begin
+        cov_br_mispred_nt <= cov_br_mispred_nt + 1; cover (1);
+      end
+      if (ex_br_commit &&  dut.redirect_ex &&  dut.idex_pred_taken_q) begin
+        cov_br_mispred_t <= cov_br_mispred_t + 1; cover (1);
+      end
+      if (dut.idex_valid_q && dut.idex_ctrl_q.is_jump && !dut.trap_mem && !dut.mem_stall) begin
+        cov_jump_ex <= cov_jump_ex + 1; cover (1);
+      end
+
+      // Exceptions & Corner Cases (Phase 2)
+      if (dut.instr_misaligned_mem) begin cov_trap_instr_mis <= cov_trap_instr_mis + 1; cover (1); end
+      if (dut.illegal_mem)          begin cov_trap_illegal   <= cov_trap_illegal + 1;   cover (1); end
+      if (dut.load_misaligned_mem)  begin cov_trap_load_mis  <= cov_trap_load_mis + 1;  cover (1); end
+      if (dut.store_misaligned_mem) begin cov_trap_store_mis <= cov_trap_store_mis + 1; cover (1); end
+      if (dut.ecall_mem)            begin cov_trap_ecall     <= cov_trap_ecall + 1;     cover (1); end
+      if (dut.trap_mem && dut.redirect_ex) begin cov_trap_beats_br <= cov_trap_beats_br + 1; cover (1); end
+      if (dut.redirect_ex && !dut.mem_stall && !dut.trap_mem && dut.ifid_valid_q &&
+          (dut.id_ctrl.illegal || dut.id_ctrl.is_ecall)) begin
+        cov_shadow_squash <= cov_shadow_squash + 1; cover (1);
+      end
+
+      // Memory Hierarchy — Cache & TLB (Phase 3)
+      if (dut.mem_stage_inst.dmem_inst.we) begin cov_cache_write   <= cov_cache_write + 1;   cover (1); end
+      if (dut.mem_stall)                   begin cov_mem_stall_cyc <= cov_mem_stall_cyc + 1; cover (1); end
+      if (dut.mem_stall && dut.idex_valid_q &&
+          ((dut.fwd_a_sel == 2'b10) || (dut.fwd_b_sel == 2'b10))) begin
+        cov_mem_stall_fwd_latch <= cov_mem_stall_fwd_latch + 1; cover (1);
+      end
+    end
+  end
+
+  final begin
+    int c_hits, c_misses, t_hits, t_misses;
+    c_hits   = int'(dut.mem_stage_inst.c_hits);
+    c_misses = int'(dut.mem_stage_inst.c_misses);
+    t_misses = int'(dut.mem_stage_inst.tlb_miss_count);
+    t_hits   = int'(dut.mem_stage_inst.tlb_access_count) - t_misses;
+    $display("COV_HAZ: exmem_a=%0d exmem_b=%0d memwb_a=%0d memwb_b=%0d prio=%0d lu_stall=%0d wb_id=%0d",
+             cov_fwd_exmem_a, cov_fwd_exmem_b, cov_fwd_memwb_a, cov_fwd_memwb_b,
+             cov_fwd_priority, cov_load_use_stall, cov_wb_id_bypass);
+    $display("COV_BR : taken=%0d nt=%0d pred_hit=%0d misp_nt=%0d misp_t=%0d jump=%0d",
+             cov_br_taken, cov_br_not_taken, cov_br_pred_hit,
+             cov_br_mispred_nt, cov_br_mispred_t, cov_jump_ex);
+    $display("COV_EXC: imis=%0d ill=%0d lmis=%0d smis=%0d ecall=%0d trap_gt_br=%0d shadow_sq=%0d",
+             cov_trap_instr_mis, cov_trap_illegal, cov_trap_load_mis,
+             cov_trap_store_mis, cov_trap_ecall, cov_trap_beats_br, cov_shadow_squash);
+    $display("COV_MEM: c_hit=%0d c_miss=%0d c_wt=%0d t_hit=%0d t_miss=%0d stall_cyc=%0d stall_fwd=%0d",
+             c_hits, c_misses, cov_cache_write, t_hits, t_misses,
+             cov_mem_stall_cyc, cov_mem_stall_fwd_latch);
+  end
+
 endmodule : tb_core
