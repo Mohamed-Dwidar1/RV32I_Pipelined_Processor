@@ -7,3 +7,6 @@ __pycache__/
 .DS_Store
 *.hex
 *.bak
+coverage.dat
+coverage.info
+coverage_report/

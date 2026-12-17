@@ -184,6 +184,9 @@ module tb_core;
     $display("COV_MEM: c_hit=%0d c_miss=%0d c_wt=%0d t_hit=%0d t_miss=%0d stall_cyc=%0d stall_fwd=%0d",
              c_hits, c_misses, cov_cache_write, t_hits, t_misses,
              cov_mem_stall_cyc, cov_mem_stall_fwd_latch);
+`ifdef VERILATOR
+    $c("vlSymsp->_vm_contextp__->coveragep()->write(\"coverage.dat\");");
+`endif
   end
 
 endmodule : tb_core

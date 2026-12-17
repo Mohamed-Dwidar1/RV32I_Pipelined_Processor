@@ -30,7 +30,7 @@ RTL_SRCS = rtl/rv32i_pkg.sv \
 TB_SRCS  = tb/tb_core.sv
 
 # Verilator 5 flags
-VFLAGS = --binary --timing --trace --assert -Wall \
+VFLAGS = --binary --timing --trace --assert --coverage -Wall \
          --timescale 1ns/1ps \
          -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
          --top-module $(TOP_MODULE) \
@@ -39,7 +39,7 @@ VFLAGS = --binary --timing --trace --assert -Wall \
 ifeq ($(STATIC),1)
 VFLAGS += +define+STATIC_PRED
 endif
-.PHONY: all build test assemble clean
+.PHONY: all build test assemble coverage clean
 
 all: test
 
@@ -54,5 +54,8 @@ test: build
 assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
+coverage: build
+	verilator_coverage --annotate coverage_report --annotate-min 1 --write-info coverage.info coverage.dat
+
 clean:
-	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt coverage.dat coverage.info coverage_report
