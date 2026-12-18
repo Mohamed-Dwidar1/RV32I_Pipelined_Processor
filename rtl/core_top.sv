@@ -538,6 +538,21 @@ always_ff @(posedge clk or negedge rst_n) begin
         assert ((idex_rs1_addr_q != exmem_rd_addr_q) && (idex_rs2_addr_q != exmem_rd_addr_q))
           else $error("ASSERT A9 FAIL: unresolved load-use hazard on x%0d", exmem_rd_addr_q);
       end
+
+      // A10: Forwarding priority — EX/MEM always overrides MEM/WB when both match
+      if (idex_valid_q && exmem_valid_q && exmem_ctrl_q.reg_write && !trap_mem &&
+          (exmem_rd_addr_q != 5'd0)) begin
+        if (idex_rs1_addr_q == exmem_rd_addr_q) begin
+          assert (fwd_a_sel == 2'b01)
+            else $error("ASSERT A10a FAIL: EX/MEM did not take forwarding priority on rs1 (fwd_a_sel=%b)",
+                        fwd_a_sel);
+        end
+        if (idex_rs2_addr_q == exmem_rd_addr_q) begin
+          assert (fwd_b_sel == 2'b01)
+            else $error("ASSERT A10b FAIL: EX/MEM did not take forwarding priority on rs2 (fwd_b_sel=%b)",
+                        fwd_b_sel);
+        end
+      end
     end
   end
 `endif

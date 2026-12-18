@@ -8,7 +8,7 @@
 #   - Trap #4 (0x50): misaligned sh (addr=5)  -> mcause = 6, dmem untouched
 #   - Final loads of mem[4] and mem[8] prove misaligned stores did not corrupt dmem
 # Run with:
-#   make build && python3 sw/run_test.py tb/programs/phase2_misaligned.s --trap-vector 0x100
+#   make test PROGRAM=tb/programs/phase2_misaligned.s
 # ============================================================
     addi x5, x0, 0x55      # 0x00: sentinel word for mem[4]
     addi x6, x0, 0x77      # 0x04: bad value for misaligned stores

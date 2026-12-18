@@ -6,7 +6,7 @@
 #   - Instruction stored at word 0x20 (same imem word) does NOT execute
 #   - PC redirects cleanly to TRAP_VECTOR = 0x100
 # Run with:
-#   make build && python3 sw/run_test.py tb/programs/phase2_instr_misaligned.s --trap-vector 0x100
+#   make test PROGRAM=tb/programs/phase2_instr_misaligned.s
 # ============================================================
     addi x1, x0, 0x22      # 0x00: misaligned jump target (addr % 4 == 2)
     addi x2, x0, 10        # 0x04: older instr -> must retire

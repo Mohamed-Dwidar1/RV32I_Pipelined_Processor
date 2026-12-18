@@ -13,8 +13,10 @@
 
 module tb_core;
 
-  logic clk   = 1'b0;
-  logic rst_n = 1'b0;
+  logic clk;
+  logic rst_n;
+
+  initial clk = 1'b0;
 
   core_top dut (
       .clk  (clk),
@@ -26,7 +28,7 @@ module tb_core;
   integer trace_fd;
   string  program_hex;
   int     max_cycles;
-  int     cycle_count = 0;
+  int     cycle_count;
 
   initial begin
     if (!$value$plusargs("PROGRAM=%s", program_hex))
@@ -44,6 +46,7 @@ module tb_core;
       $fatal(1, "ERROR: could not open retire_log.txt for writing");
     end
 
+    cycle_count = 0;
     rst_n = 1'b0;
     repeat (2) @(posedge clk);
     rst_n = 1'b1;

@@ -6,7 +6,7 @@
 #   - Younger instructions in EX/ID/IF after ECALL are flushed
 #   - PC redirects precisely to TRAP_VECTOR = 0x00000100
 # Run with:
-#   make build && python3 sw/run_test.py tb/programs/phase2_ecall.s --trap-vector 0x100
+#   make test PROGRAM=tb/programs/phase2_ecall.s
 # ============================================================
     addi x1, x0, 10        # 0x00: older instr -> must retire
     addi x2, x0, 20        # 0x04: older instr -> must retire

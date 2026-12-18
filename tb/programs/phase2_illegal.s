@@ -6,7 +6,7 @@
 #   - Older instructions retire; younger instructions in EX/ID/IF are flushed
 #   - PC redirects precisely to TRAP_VECTOR = 0x00000100 on each trap
 # Run with:
-#   make build && python3 sw/run_test.py tb/programs/phase2_illegal.s --trap-vector 0x100
+#   make test PROGRAM=tb/programs/phase2_illegal.s
 # ============================================================
     addi x1, x0, 1         # 0x00: compare target for trap #1
     addi x2, x0, 2         # 0x04: value for flushed store

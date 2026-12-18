@@ -8,7 +8,7 @@
 #   - Case 4 (0x64): Real ECALL in MEM on same cycle as taken branch in EX
 #                    -> older MEM exception beats younger EX branch (traps=1, jumps to 0x100)
 # Run with:
-#   make build && python3 sw/run_test.py tb/programs/phase2_branch_shadow.s --trap-vector 0x100
+#   make test PROGRAM=tb/programs/phase2_branch_shadow.s
 # ============================================================
     addi x1, x0, 1         # 0x00: x1 = 1
     addi x2, x0, 2         # 0x04: x2 = 2

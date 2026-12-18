@@ -128,7 +128,7 @@
   * Verified every branch and exception test in both Dynamic and `STATIC=1` modes against `sw/golden_model.py` (`--trap-vector 0x100`) in Verilator 5 with `-Wall` (zero warnings) and manually inspected & captured `dump.vcd` waveforms in GTKWave:
     * Confirmed `golden_model.py` commits `JALR`'s link register before raising instruction-address-misaligned on the misaligned target PC (`0x22`), and verified that forcing `ifid_instr_q` to `NOP` prevents executing the aliased word at `0x20` and avoids spurious BTB hits on `pc[31:2]`.
     * Verified `phase2_branch_shadow.s`: confirmed a dynamic BTB hit speculatively fetching a misaligned `lw` at `0x40` is squashed on mispredict recovery without trapping (`traps = 1` total), and that `ECALL` at `0x64` in MEM overrides a simultaneous taken `BEQ` at `0x68` in EX without polluting BHT/BTB counters (`branches = 4`).
-    * Caught a `Makefile` rebuild gotcha when toggling `STATIC=1` (`make clean` required between builds), and verified handler-executing exception tests via `python3 sw/run_test.py ... --trap-vector 0x100`.
+    * Caught a `Makefile` rebuild gotcha when toggling `STATIC=1` (`make clean` required between builds), and added `TRAP_VECTOR ?= 0x100` (`--trap-vector $(TRAP_VECTOR)`) to `Makefile` so all 26 tests—including the 5 handler-executing exception tests—pass under plain `make test`.
 
 ---
 
@@ -156,7 +156,7 @@
 ## 4. Bonus: Assertions & Functional Coverage (Optional)
 
 ### 4.1 Pipeline Invariants & Assertions
-Added **9 clocked, Verilator-compatible immediate assertions** (`assert (...) else $error(...)`, active automatically via `--assert` in `Makefile` and wrapped in `` `ifndef SYNTHESIS `` inside `rtl/core_top.sv`):
+Added **10 clocked, Verilator-compatible immediate assertions** (`assert (...) else $error(...)`, active automatically via `--assert` in `Makefile` and wrapped in `` `ifndef SYNTHESIS `` inside `rtl/core_top.sv`):
 
 | ID | Pipeline Invariant | Signal Check (`rtl/core_top.sv`, on `posedge clk` when `rst_n`) | Verified Result |
 | :---: | :--- | :--- | :---: |
@@ -169,8 +169,9 @@ Added **9 clocked, Verilator-compatible immediate assertions** (`assert (...) el
 | **A7** | **No side effects or stalls on trap** | `trap_mem` implies `!mem_stage_inst.dmem_inst.we && !mem_stall` (misaligned stores never corrupt `dmem` or trigger cache/TLB stalls) | 0 failures |
 | **A8** | **Clean predictor update & `EX` redirect recovery** | `branch_predictor_inst.update_en` never asserts during `trap_mem`, `mem_stall`, or non-branch/invalid slots; un-stalled `prev_redirect_ex_q` (without trap) flushes `IF/ID` + `ID/EX` and sets `if_pc == prev_redirect_pc_q` | 0 failures |
 | **A9** | **No unresolved load-use hazard** | When `EX/MEM` holds a valid load (`rd != 0`) and `ID/EX` is valid, asserts `idex_rs1_addr_q != exmem_rd_addr_q && idex_rs2_addr_q != exmem_rd_addr_q` | 0 failures |
+| **A10** | **Forwarding priority (`EX/MEM` over `MEM/WB`)** | When `ID/EX` is valid and `EX/MEM` holds a valid, non-trapping, non-`x0` writer matching `idex_rs1_addr_q` or `idex_rs2_addr_q`, asserts `fwd_a_sel == 2'b01` / `fwd_b_sel == 2'b01` | 0 failures |
 
-All 9 assertions passed with **0 errors** across all 26 repository tests in both Dynamic and `STATIC=1` modes, plus 6 targeted torture tests and 20 randomized fuzz seeds (**78 assertion-checked simulation runs total**).
+All 10 assertions passed with **0 errors** across all 26 repository tests in both Dynamic and `STATIC=1` modes, and were verified via bug-injection mutation testing (including reversed `EX/MEM` vs. `MEM/WB` priority caught by `A10`).
 
 *GTKWave verification of **A1** (`memwb_seq_q` strictly increasing `18 → 19 → 21 → 23 → 24 → 26 → 30`, skipping squashed slots), **A6** (`prev_trap_mem_q = 1` aligned with `if_pc = 0x100`), and coverage counters (`cov_shadow_squash = 2`, `cov_trap_ecall` & `cov_trap_beats_br` incrementing `0 → 1`):*
 
@@ -215,8 +216,8 @@ Enabled `--coverage` in `Makefile` (with `make coverage` invoking `verilator_cov
 * **SystemVerilog `cover` user coverage (`tb`):** **23 / 23 (100.0%)**
 * **RTL branch coverage:** **83 / 88 (94.3%)**
 * **RTL line coverage:** **162 / 199 (81.4%)** *(remaining lines are assertion `$error` branches, defensive `default:` clauses, and unused ALU opcodes/higher-address paths not exercised by the 26 directed tests)*
-* **RTL toggle coverage:** **3,216 / 5,287 (60.8%)**
-* **Overall `verilator_coverage` summary:** **778 / 934 (83.0%)**
+* **RTL toggle coverage:** **3,185 / 5,255 (60.6%)**
+* **Overall `verilator_coverage` summary:** **777 / 934 (83.0%)**
 
 ![Verilator Coverage and Assertion Summary Across All 26 Tests](waveforms/bonus_coverage.png)
 
@@ -226,7 +227,7 @@ Enabled `--coverage` in `Makefile` (with `make coverage` invoking `verilator_cov
   * "Implement the bonus phase: Verilator assertions for pipeline invariants and functional coverage."
   * "Add the required `--coverage` flag and `coverage` target to the `Makefile`."
 * **AI Output Summary:**
-  * Added 9 Verilator-compatible assertions (`A1–A9`) and 64-bit sequence IDs inside an `` `ifndef SYNTHESIS `` block in `rtl/core_top.sv` (covering retirement order, `mem_stall` bubbles, forwarding, `x0`, traps, predictor updates, and load-use hazards).
+  * Added 10 Verilator-compatible assertions (`A1–A10`) and 64-bit sequence IDs inside an `` `ifndef SYNTHESIS `` block in `rtl/core_top.sv` (covering retirement order, `mem_stall` bubbles, forwarding legality and priority, `x0`, traps, predictor updates, and load-use hazards).
   * Added 27 functional coverage points in `tb/tb_core.sv` (23 `cover (1)` hooks with counters plus 4 cache/TLB counters) printing `COV_HAZ`, `COV_BR`, `COV_EXC`, and `COV_MEM` at the end of simulation.
   * Added `--coverage` and a `coverage` target (`verilator_coverage --annotate-min 1`) to `Makefile`, updated `clean` and `.gitignore`, and added `coveragep()->write("coverage.dat")` in `tb/tb_core.sv` (under `VERILATOR`) for Verilator 5 `--binary` mode.
-* **Verification & Corrections:** Fixed an initial Verilator `BLKANDNBLK` compile error in `tb/tb_core.sv` by converting `cov_*++` blocking increments to non-blocking `cov_* <= cov_* + 1` inside `always_ff`. Verified zero assertion failures and zero `-Wall` warnings across 78 runs, added `--annotate-min 1` to `make coverage`, and manually ran & captured both the merged `verilator_coverage` output and GTKWave waveform.
+* **Verification & Corrections:** Fixed an initial Verilator `BLKANDNBLK` compile error in `tb/tb_core.sv` by converting `cov_*++` blocking increments to non-blocking `cov_* <= cov_* + 1` inside `always_ff`, fixed `PROCASSINIT` compatibility for newer Verilator versions (5.046) by moving `clk`/`rst_n`/`cycle_count` initialization into `initial`, added `A10` after mutation testing caught a forwarding-priority assertion gap, verified zero assertion failures and zero `-Wall` warnings across all 26 tests in both Dynamic and `STATIC=1` modes, added `--annotate-min 1` to `make coverage`, and manually ran & captured both the merged `verilator_coverage` output and GTKWave waveform.
