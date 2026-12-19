@@ -91,6 +91,7 @@ module tb_core;
   int cov_br_mispred_nt, cov_br_mispred_t, cov_jump_ex;
   int cov_trap_instr_mis, cov_trap_illegal, cov_trap_load_mis;
   int cov_trap_store_mis, cov_trap_ecall, cov_trap_beats_br, cov_shadow_squash;
+  int cov_cache_hit, cov_cache_miss, cov_tlb_hit, cov_tlb_miss;
   int cov_cache_write, cov_mem_stall_cyc, cov_mem_stall_fwd_latch;
 
   logic ex_br_commit;
@@ -109,6 +110,8 @@ module tb_core;
       cov_trap_load_mis       <= 0; cov_trap_store_mis <= 0;
       cov_trap_ecall          <= 0; cov_trap_beats_br  <= 0;
       cov_shadow_squash       <= 0;
+      cov_cache_hit           <= 0; cov_cache_miss     <= 0;
+      cov_tlb_hit             <= 0; cov_tlb_miss       <= 0;
       cov_cache_write         <= 0; cov_mem_stall_cyc  <= 0;
       cov_mem_stall_fwd_latch <= 0;
     end else begin
@@ -160,6 +163,18 @@ module tb_core;
       end
 
       // Memory Hierarchy — Cache & TLB (Phase 3)
+      if (int'(dut.mem_stage_inst.c_hits) > cov_cache_hit) begin
+        cov_cache_hit <= int'(dut.mem_stage_inst.c_hits); cover (1);
+      end
+      if (int'(dut.mem_stage_inst.c_misses) > cov_cache_miss) begin
+        cov_cache_miss <= int'(dut.mem_stage_inst.c_misses); cover (1);
+      end
+      if ((int'(dut.mem_stage_inst.tlb_access_count) - int'(dut.mem_stage_inst.tlb_miss_count)) > cov_tlb_hit) begin
+        cov_tlb_hit <= int'(dut.mem_stage_inst.tlb_access_count) - int'(dut.mem_stage_inst.tlb_miss_count); cover (1);
+      end
+      if (int'(dut.mem_stage_inst.tlb_miss_count) > cov_tlb_miss) begin
+        cov_tlb_miss <= int'(dut.mem_stage_inst.tlb_miss_count); cover (1);
+      end
       if (dut.mem_stage_inst.dmem_inst.we) begin cov_cache_write   <= cov_cache_write + 1;   cover (1); end
       if (dut.mem_stall)                   begin cov_mem_stall_cyc <= cov_mem_stall_cyc + 1; cover (1); end
       if (dut.mem_stall && dut.idex_valid_q &&
@@ -188,7 +203,7 @@ module tb_core;
              c_hits, c_misses, cov_cache_write, t_hits, t_misses,
              cov_mem_stall_cyc, cov_mem_stall_fwd_latch);
 `ifdef VERILATOR
-    $c("vlSymsp->_vm_contextp__->coveragep()->write(\"coverage.dat\");");
+    $c("Verilated::threadContextp()->coveragep()->write(\"coverage.dat\");");
 `endif
   end
 

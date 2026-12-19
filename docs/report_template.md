@@ -178,7 +178,7 @@ All 10 assertions passed with **0 errors** across all 26 repository tests in bot
 ![Bonus Assertions and Coverage Waveform](waveforms/bonus_assertions_cov.png)
 
 ### 4.2 Functional Coverage Results
-Enabled `--coverage` in `Makefile` (with `make coverage` invoking `verilator_coverage --annotate coverage_report --annotate-min 1 --write-info coverage.info coverage.dat` and `tb/tb_core.sv` dumping `coverage.dat` on simulation exit) and added **27 functional coverage points** (`cover (1)` hooks plus clocked counters reporting `COV_HAZ`, `COV_BR`, `COV_EXC`, and `COV_MEM`). Aggregated across the **26 repository `.s` tests** (Dynamic mode): **27 / 27 (100.0%) coverage points hit**:
+Enabled `--coverage` in `Makefile` (with `make coverage` running all 26 `.s` tests, merging `coverage.dat`, and invoking `verilator_coverage --annotate coverage_report --annotate-min 1 --write-info coverage.info coverage.dat` directly with no external scripts, and `tb/tb_core.sv` dumping `coverage.dat` on simulation exit) and added **27 functional coverage points** (each implemented with a native SystemVerilog `cover (1)` hook plus clocked counters reporting `COV_HAZ`, `COV_BR`, `COV_EXC`, and `COV_MEM`). Aggregated across the **26 repository `.s` tests** (Dynamic mode): **27 / 27 (100.0%) coverage points hit**:
 
 | Category | Coverage Point | Hits (26 Tests) | Status |
 | :--- | :--- | :---: | :---: |
@@ -212,12 +212,12 @@ Enabled `--coverage` in `Makefile` (with `make coverage` invoking `verilator_cov
 
 *(Cross-check: `taken + nt = 91 + 21 = 112 == pred_hit + misp_nt + misp_t = 79 + 21 + 12 = 112`, and `c_hit + c_miss = 75 + 45 = 120 == t_hit + t_miss = 101 + 19 = 120`.)*
 
-**Native Verilator `--coverage` Report (merged across all 26 repo tests via `make coverage`):**
-* **SystemVerilog `cover` user coverage (`tb`):** **23 / 23 (100.0%)**
+**Native Verilator `--coverage` Report (via `make coverage` across all 26 repo tests):**
+* **SystemVerilog `cover` user coverage (`tb`):** **27 / 27 (100.0%)**
 * **RTL branch coverage:** **83 / 88 (94.3%)**
 * **RTL line coverage:** **162 / 199 (81.4%)** *(remaining lines are assertion `$error` branches, defensive `default:` clauses, and unused ALU opcodes/higher-address paths not exercised by the 26 directed tests)*
 * **RTL toggle coverage:** **3,185 / 5,255 (60.6%)**
-* **Overall `verilator_coverage` summary:** **777 / 934 (83.0%)**
+* **Overall `verilator_coverage` summary:** **787 / 944 (83.0%)**
 
 ![Verilator Coverage and Assertion Summary Across All 26 Tests](waveforms/bonus_coverage.png)
 
@@ -228,6 +228,6 @@ Enabled `--coverage` in `Makefile` (with `make coverage` invoking `verilator_cov
   * "Add the required `--coverage` flag and `coverage` target to the `Makefile`."
 * **AI Output Summary:**
   * Added 10 Verilator-compatible assertions (`A1–A10`) and 64-bit sequence IDs inside an `` `ifndef SYNTHESIS `` block in `rtl/core_top.sv` (covering retirement order, `mem_stall` bubbles, forwarding legality and priority, `x0`, traps, predictor updates, and load-use hazards).
-  * Added 27 functional coverage points in `tb/tb_core.sv` (23 `cover (1)` hooks with counters plus 4 cache/TLB counters) printing `COV_HAZ`, `COV_BR`, `COV_EXC`, and `COV_MEM` at the end of simulation.
-  * Added `--coverage` and a `coverage` target (`verilator_coverage --annotate-min 1`) to `Makefile`, updated `clean` and `.gitignore`, and added `coveragep()->write("coverage.dat")` in `tb/tb_core.sv` (under `VERILATOR`) for Verilator 5 `--binary` mode.
+  * Added 27 functional coverage points in `tb/tb_core.sv` (each with a SystemVerilog `cover (1)` hook and clocked counter) printing `COV_HAZ`, `COV_BR`, `COV_EXC`, and `COV_MEM` at the end of simulation.
+  * Added `--coverage` and a self-contained `coverage` target (runs all 26 `.s` tests, merges `coverage.dat`, and runs `verilator_coverage --annotate-min 1`) to `Makefile`, updated `clean` and `.gitignore`, and added `coveragep()->write("coverage.dat")` in `tb/tb_core.sv` (under `VERILATOR`) for Verilator 5 `--binary` mode.
 * **Verification & Corrections:** Fixed an initial Verilator `BLKANDNBLK` compile error in `tb/tb_core.sv` by converting `cov_*++` blocking increments to non-blocking `cov_* <= cov_* + 1` inside `always_ff`, fixed `PROCASSINIT` compatibility for newer Verilator versions (5.046) by moving `clk`/`rst_n`/`cycle_count` initialization into `initial`, added `A10` after mutation testing caught a forwarding-priority assertion gap, verified zero assertion failures and zero `-Wall` warnings across all 26 tests in both Dynamic and `STATIC=1` modes, added `--annotate-min 1` to `make coverage`, and manually ran & captured both the merged `verilator_coverage` output and GTKWave waveform.

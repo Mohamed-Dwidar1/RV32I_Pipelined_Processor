@@ -8,6 +8,7 @@ BUILD_DIR  = obj_dir
 SIM_BIN    = $(BUILD_DIR)/V$(TOP_MODULE)
 
 PROGRAM     ?= tb/programs/sample_hazards.s
+PROGRAMS    ?= $(sort $(wildcard tb/programs/*.s))
 MAX_CYCLES  ?= 1000
 TRAP_VECTOR ?= 0x100
 
@@ -56,6 +57,20 @@ assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
 coverage: build
+	@rm -rf $(BUILD_DIR)/cov_runs coverage.dat coverage.info coverage_report
+	@mkdir -p $(BUILD_DIR)/cov_runs
+	@i=0; errs=0; \
+	for prog in $(PROGRAMS); do \
+		out=$$($(PYTHON) sw/run_test.py "$$prog" --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES) --trap-vector $(TRAP_VECTOR) 2>&1) || { echo "$$out"; exit 1; }; \
+		e=$$(printf '%s\n' "$$out" | grep -cE "ASSERT .* FAIL|%Error" || true); \
+		errs=$$((errs + e)); \
+		mv coverage.dat "$(BUILD_DIR)/cov_runs/cov_$$i.dat"; \
+		i=$$((i + 1)); \
+	done; \
+	verilator_coverage --write coverage.dat $(BUILD_DIR)/cov_runs/cov_*.dat; \
+	rm -rf $(BUILD_DIR)/cov_runs; \
+	echo "All $$i/$$i tests PASSED | Assertion errors: $$errs"; \
+	test "$$errs" -eq 0
 	verilator_coverage --annotate coverage_report --annotate-min 1 --write-info coverage.info coverage.dat
 
 clean:
