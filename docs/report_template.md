@@ -32,12 +32,11 @@ The baseline program `tb/programs/phase0_basic.s` verifies the fundamental RV32I
 ### 0.2 Verification Results & Waveforms
 Running `make test PROGRAM=tb/programs/phase0_basic.s` passed against `sw/golden_model.py` (30 assembled instructions, 8 architectural retirements, `ebreak` retired at `PC = 0x0000_0074` after 33 cycles) with zero Verilator `-Wall` warnings.
 
-**Phase 0 Verification Waveforms (captured directly in GTKWave from Verilator `dump.vcd`):**
+**Phase 0 Verification Waveform (captured directly in GTKWave from Verilator `dump.vcd`):**
 
 *Arithmetic execution and register writebacks (`x1 = 0x5`, `x2 = 0xA`, `x3 = 0xF`, `x4 = 0xA`, `x5 = 0x5`, `x6 = 0x1000`) progressing cleanly through the pipeline with `wb_rd_we = 1`:*
 
-![Phase 0 Basic Datapath Waveform - Part 1](waveforms/p0_wave_part1.png)
-![Phase 0 Basic Datapath Waveform - Part 2](waveforms/p0_wave_part2.png)
+![Phase 0 Basic Datapath Waveform](waveforms/phase0_basic.png)
 
 ### 0.3 Explicit AI Usage (Phase 0)
 * **Tool(s) Used:** Gemini.
@@ -46,7 +45,7 @@ Running `make test PROGRAM=tb/programs/phase0_basic.s` passed against `sw/golden
 * **AI Output Summary:**
   * Provided the Verilator/GTKWave inspection workflow (`tb_core -> dut`), identifying the key datapath signals (`clk`, `if_pc`, `if_instr`, `ex_alu_result`, `wb_rd_addr`, `wb_rd_data`, `wb_rd_we`) and time windows to capture.
 * **Verification & Corrections:**
-  * Ran `make test PROGRAM=tb/programs/phase0_basic.s` on Ubuntu/WSL, cross-checked every retired register value against `golden_model.py` (`8 retirements`), and visually verified the `dump.vcd` waveform timestamps before selecting the active execution windows.
+  * Ran `make test PROGRAM=tb/programs/phase0_basic.s` on Ubuntu/WSL, cross-checked every retired register value against `golden_model.py` (`8 retirements`), and visually verified the `dump.vcd` waveform timestamps before capturing the active execution window.
 
 ---
 
@@ -112,8 +111,8 @@ Phase 1 resolves data hazards inside `rtl/hazard_unit.sv` and eliminates false s
 * **Verification & Corrections:**
   * Executed all 6 directed tests plus `phase0_basic.s` on Ubuntu/WSL using Verilator (`make test`), confirming `PASS` against `sw/golden_model.py` with zero `-Wall` warnings.
   * Manually inspected every waveform screenshot in GTKWave to confirm `fwd_a_sel`/`fwd_b_sel` encoding, 1-cycle `stall_if`/`stall_id`/`bubble_ex` assertion on `load-use`, zero false stalls, `x0` isolation, and `EX/MEM` priority.
----
-
+  ---
+  
 ## 2. Phase 2: Exceptions & Branch Prediction
 
 ### 2.1 Design Summary
