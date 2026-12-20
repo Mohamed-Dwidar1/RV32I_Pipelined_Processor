@@ -13,50 +13,105 @@
 
 | # | Full Name | Student ID | Primary Contribution(s) |
 | :---: | :--- | :--- | :--- |
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
-| 5 | | | |
-| 6 | | | |
+| 1 | Mohamed Hany Ramadan  | 91240693 | Phase 1 & Phase 0 |
+| 2 | Yahya Mohamed Ibrahim | 91240855 | Phase 1 & Phase 0 |
+| 3 | Yassin Ali Mohamed    | 91240852 | Phase 2 (Branches) |
+| 4 | Michael Hossam Fayek  | 91240612 | Phase 2 (Exception) & Bonus  |
+| 5 | Pola Ayman Fly        | 91240219 | Phase 3 |
+| 6 | Ramez Reda Lotfy      | 91240286 | Phase 3 |
 
 ---
 
 ## 0. Phase 0: Baseline Hazard-Free Datapath Verification
 
 ### 0.1 Test Program Design (`tb/programs/phase0_basic.s`)
-* Explain the instructions included in your Phase 0 program (ALU ops, `lui`, `sw`, `lw`, `ebreak`) and how you ensured there were no data hazards, control hazards, or exceptions.
+The baseline program `tb/programs/phase0_basic.s` verifies the fundamental RV32I datapath across all five pipeline stages (`IF → ID → EX → MEM → WB`) without relying on forwarding or stalling logic:
+* **Instructions Covered:** Includes immediate arithmetic (`addi`), register-register ALU operations (`add`, `sub`, `or`), upper-immediate loading (`lui`), data memory store/load (`sw`, `lw`), and clean termination (`ebreak`).
+* **Hazard-Free Spacing:** Independent `nop` instructions (`addi x0, x0, 0`) are explicitly inserted between dependent producer-consumer pairs so that every writeback completes and settles in the register file before the subsequent instruction reads the operand in `ID`. No branches, jumps, or misaligned accesses are used, guaranteeing zero control hazards and zero exceptions.
 
 ### 0.2 Verification Results & Waveforms
-* Confirm that `make test PROGRAM=tb/programs/phase0_basic.s` passed on the unmodified starter RTL, and include a waveform screenshot (`dump.vcd`) tracing one instruction moving cleanly through `IF → ID → EX → MEM → WB`.
+Running `make test PROGRAM=tb/programs/phase0_basic.s` passed against `sw/golden_model.py` (30 assembled instructions, 8 architectural retirements, `ebreak` retired at `PC = 0x0000_0074` after 33 cycles) with zero Verilator `-Wall` warnings.
+
+**Phase 0 Verification Waveforms (captured directly in GTKWave from Verilator `dump.vcd`):**
+
+*Arithmetic execution and register writebacks (`x1 = 0x5`, `x2 = 0xA`, `x3 = 0xF`, `x4 = 0xA`, `x5 = 0x5`, `x6 = 0x1000`) progressing cleanly through the pipeline with `wb_rd_we = 1`:*
+
+![Phase 0 Basic Datapath Waveform - Part 1](waveforms/p0_wave_part1.png)
+![Phase 0 Basic Datapath Waveform - Part 2](waveforms/p0_wave_part2.png)
 
 ### 0.3 Explicit AI Usage (Phase 0)
-* **Tool(s) Used:** (e.g., Claude, Gemini, ChatGPT)
+* **Tool(s) Used:** Gemini.
 * **Prompts / Questions Asked:**
+  * "How do I verify the baseline Phase 0 signals in GTKWave and capture clean waveforms for the report?"
 * **AI Output Summary:**
-* **Verification & Corrections:** Explain what you checked against Verilator waveforms or `sw/golden_model.py`, and anything you adjusted or corrected.
+  * Provided the Verilator/GTKWave inspection workflow (`tb_core -> dut`), identifying the key datapath signals (`clk`, `if_pc`, `if_instr`, `ex_alu_result`, `wb_rd_addr`, `wb_rd_data`, `wb_rd_we`) and time windows to capture.
+* **Verification & Corrections:**
+  * Ran `make test PROGRAM=tb/programs/phase0_basic.s` on Ubuntu/WSL, cross-checked every retired register value against `golden_model.py` (`8 retirements`), and visually verified the `dump.vcd` waveform timestamps before selecting the active execution windows.
 
 ---
 
 ## 1. Phase 1: Pipeline Hazards, Forwarding & Load-Use Stalling
 
 ### 1.1 Design Summary
-* Briefly describe your `rtl/hazard_unit.sv` forwarding priority (`EX/MEM` vs. `MEM/WB`), `x0` handling, and load-use stall/bubble insertion.
+Phase 1 resolves data hazards inside `rtl/hazard_unit.sv` and eliminates false stalls inside `rtl/id_stage.sv`:
+* **Data Forwarding Priority (`EX/MEM` vs. `MEM/WB`):**
+  * `fwd_a_sel` and `fwd_b_sel` drive the ALU operand multiplexers in `ex_stage_inst` directly from `exmem_fwd_data` (supporting both ALU results and `PC+4` for `JAL`/`JALR`) or `memwb_wb_data_q`.
+  * When both `EX/MEM` and `MEM/WB` hold valid writes to the same destination register matching `idex_rs1_addr_q` or `idex_rs2_addr_q`, the unit strictly prioritizes **`EX/MEM` (`2'b01`)** over **`MEM/WB` (`2'b10`)** so the instruction in `EX` always receives the most recent architectural value.
+* **`x0` Protection & Valid-Bit Gating:**
+  * Forwarding and stalling checks explicitly exclude register `x0` (`rd != 5'd0` and `rs != 5'd0`) to keep `x0` hardwired to zero.
+  * Pipeline valid bits (`idex_valid_q`, `exmem_valid_q`, `memwb_valid_q`) are wired into `hazard_unit_inst` so squashed bubbles never trigger spurious forwarding or stalls.
+* **Load-Use Stall & Bubble Insertion:**
+  * When an instruction in `EX` is a valid load (`lw`/`lh`/`lb`/`lhu`/`lbu`) targeting a non-zero register needed by the instruction in `ID`, `hazard_unit` asserts `stall_if = 1`, `stall_id = 1`, and `bubble_ex = 1` for exactly 1 cycle. This freezes `if_pc` and `IF/ID`, injects a `NOP` bubble into `ID/EX`, and allows the loaded value to forward from `MEM/WB` on the following cycle.
+* **False-Stall Prevention (`rtl/id_stage.sv`):**
+  * Unused source register address fields are forced to `5'd0` for instruction formats that do not read `rs1`/`rs2` (e.g., `I-type` ALU immediates, `LUI`, `AUIPC`, `JAL`), preventing unnecessary load-use stalls on immediate fields that happen to match an active load destination register.
 
 ### 1.2 Verification Testbenches & Test Cases
+
 | Test File (`.s`) | Target Hazard / Scenario | Expected Result | Status (PASS/FAIL) |
 | :--- | :--- | :--- | :---: |
-| `tb/programs/sample_hazards.s` | Baseline RAW + load-use | Matches `golden_model.py` | |
-| `tb/programs/...` | | | |
+| `tb/programs/phase1_forwarding.s` | Back-to-back RAW (`EX/MEM` & `MEM/WB` forwarding) | `fwd_a_sel = 10`, `fwd_b_sel = 01`, no stall; 4 retirements, matches `golden_model.py` | PASS |
+| `tb/programs/phase1_memwb.s` | Isolated `MEM/WB` forwarding (`2`-instruction distance) | `fwd_a_sel = 10`, `ex_alu_result = 0x19`; 3 retirements, matches `golden_model.py` | PASS |
+| `tb/programs/phase1_load_use.s` | Load followed immediately by dependent ALU op | 1-cycle stall (`stall_if = stall_id = bubble_ex = 1`), `if_pc` frozen at `0x10`; 5 retirements, matches `golden_model.py` | PASS |
+| `tb/programs/phase1_false_stall.s` | Non-`rs` fields matching an in-flight load `rd` | `stall_if = stall_id = bubble_ex = 0` throughout; 6 retirements, matches `golden_model.py` | PASS |
+| `tb/programs/phase1_x0.s` | RAW dependency involving `x0` | `fwd_a_sel = 00`, no stall or false forward on `x0`; 2 retirements, matches `golden_model.py` | PASS |
+| `tb/programs/phase1_priority.s` | Double hazard (`EX/MEM` and `MEM/WB` match same `rs1`) | Priority selects `EX/MEM` (`fwd_a_sel = 01`) over `MEM/WB` (`10`); 3 retirements, matches `golden_model.py` | PASS |
 
-* Include key waveform screenshots (`dump.vcd`) demonstrating forwarding muxes (`fwd_a_sel`, `fwd_b_sel`) and load-use stalling (`stall_if`, `stall_id`, `bubble_ex`).
+**Phase 1 Verification Waveforms (captured directly in GTKWave from Verilator `dump.vcd`):**
+
+*EX/MEM and MEM/WB forwarding (`phase1_forwarding.s`): at `50 ns`, `fwd_a_sel = 10` and `fwd_b_sel = 01` forward operands directly into `EX`, producing `ex_alu_result = 0x0F` with zero stall cycles:*
+
+![Phase 1 Forwarding Waveform](waveforms/p1_forwarding_wave.png)
+
+*MEM/WB forwarding (`phase1_memwb.s`): `fwd_a_sel = 10` forwards `0x19` cleanly from `MEM/WB` to `EX`:*
+
+![Phase 1 MEM/WB Forwarding Waveform](waveforms/p1_memwb_wave.png)
+
+*Load-use stall and bubble insertion (`phase1_load_use.s`): at `55 ns`, `stall_if`, `stall_id`, and `bubble_ex` assert for exactly 1 cycle while `if_pc` holds steady at `0x10`, followed by forwarding and writeback of `0x2A` to `x2`:*
+
+![Phase 1 Load-Use Stall Waveform](waveforms/p1_load_use_wave.png)
+
+*False-stall prevention (`phase1_false_stall.s`): `stall_if`, `stall_id`, and `bubble_ex` remain `0` throughout execution:*
+
+![Phase 1 False-Stall Prevention Waveform](waveforms/p1_false_stall_wave.png)
+
+*`x0` protection (`phase1_x0.s`): `fwd_a_sel` remains `00` when referencing `x0`, while `fwd_b_sel = 10` forwards `x1 = 0x05` normally:*
+
+![Phase 1 x0 Protection Waveform](waveforms/p1_x0_wave.png)
+
+*Forwarding priority (`phase1_priority.s`): at `45–55 ns`, `fwd_a_sel` selects `01` (`EX/MEM`, newest) over `10` (`MEM/WB`, older):*
+
+![Phase 1 Forwarding Priority Waveform](waveforms/p1_priority_wave.png)
 
 ### 1.3 Explicit AI Usage (Phase 1)
-* **Tool(s) Used:**
+* **Tool(s) Used:** Gemini.
 * **Prompts / Questions Asked:**
+  * "Confirm the required Phase 1 connections (`fwd_a_sel`/`fwd_b_sel`, `stall_if`/`stall_id`/`bubble_ex`, and valid bits) in `core_top.sv` and how to verify each one."
+  * "Walk through running all `phase1_*.s` tests in Ubuntu/WSL and capturing the key GTKWave waveforms for each hazard case."
 * **AI Output Summary:**
-* **Verification & Corrections:** Explain what you checked against Verilator waveforms or the RV32I spec, and any bugs/inaccuracies you corrected or rejected.
-
+  * Verified the wiring of `hazard_unit_inst` in `core_top.sv`, mapped each connection to its corresponding directed assembly test (`phase1_forwarding.s`, `phase1_memwb.s`, `phase1_load_use.s`, `phase1_false_stall.s`, `phase1_x0.s`, `phase1_priority.s`), and guided GTKWave signal selection and timestamp inspection.
+* **Verification & Corrections:**
+  * Executed all 6 directed tests plus `phase0_basic.s` on Ubuntu/WSL using Verilator (`make test`), confirming `PASS` against `sw/golden_model.py` with zero `-Wall` warnings.
+  * Manually inspected every waveform screenshot in GTKWave to confirm `fwd_a_sel`/`fwd_b_sel` encoding, 1-cycle `stall_if`/`stall_id`/`bubble_ex` assertion on `load-use`, zero false stalls, `x0` isolation, and `EX/MEM` priority.
 ---
 
 ## 2. Phase 2: Exceptions & Branch Prediction
